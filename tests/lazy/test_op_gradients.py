@@ -117,6 +117,65 @@ def test_dotR(abs_tol=1e-5, rel_tol=1e-5, eps=1e-7):
         )
 
 
+@pytest.mark.parametrize(
+    "axis", [[1, 0, 0], [0, 1, 0], [0.6, 0.8, 0], [0, 0, 1], [1, 1, 1]]
+)
+@pytest.mark.parametrize("theta", [0.0, np.pi])
+def test_dotR_gimbal_lock(axis, theta, abs_tol=1e-5, rel_tol=1e-5, eps=1e-7):
+    # At theta = 0 or pi (and for any angle about the z axis) the Euler
+    # angles used internally are degenerate; the gradient must still be
+    # correct. The axis is normalized, as in all calls to `dotR` in starry.
+    with change_flags(compute_test_value="off"):
+        map = starry.Map(ydeg=3)
+
+        def dotR(M, x, y, z, theta):
+            norm = tt.sqrt(x ** 2 + y ** 2 + z ** 2)
+            return map.ops.dotR(M, x / norm, y / norm, z / norm, theta)
+
+        x, y, z = np.array(axis, dtype=float) / np.linalg.norm(axis)
+        theano.gradient.verify_grad(
+            dotR,
+            (np.ones((1, 16)), x, y, z, theta),
+            abs_tol=abs_tol,
+            rel_tol=rel_tol,
+            eps=eps,
+            n_tests=1,
+            rng=np.random,
+        )
+
+
+def test_flux_edge_on(abs_tol=1e-5, rel_tol=1e-5, eps=1e-7):
+    # inc = 90 degrees (the default) is a degenerate rotation in
+    # `right_project`; check the gradient with respect to `inc` there.
+    with change_flags(compute_test_value="off"):
+        map = starry.Map(ydeg=2)
+        theta = np.linspace(0, 30, 10)
+        xo = np.linspace(-1.5, 1.5, len(theta))
+        yo = np.ones_like(xo) * 0.3
+        zo = 1.0 * np.ones_like(xo)
+        ro = 0.1
+        obl = 30.0 * np.pi / 180.0
+        np.random.seed(3)
+        y = np.random.randn(9)
+        u = np.array([-1.0])
+        f = np.array([np.pi])
+
+        def func(inc):
+            args = [tt.as_tensor_variable(a) for a in (theta, xo, yo, zo, ro)]
+            obl_, u_, f_ = [tt.as_tensor_variable(a) for a in (obl, u, f)]
+            return tt.dot(map.ops.X(*args, inc, obl_, u_, f_), y)
+
+        theano.gradient.verify_grad(
+            func,
+            (0.5 * np.pi,),
+            abs_tol=abs_tol,
+            rel_tol=rel_tol,
+            eps=eps,
+            n_tests=1,
+            rng=np.random,
+        )
+
+
 def test_F(abs_tol=1e-5, rel_tol=1e-5, eps=1e-7):
     with change_flags(compute_test_value="off"):
         map = starry.Map(ydeg=2, udeg=2, rv=True)
@@ -375,6 +434,37 @@ def test_flux_quad_ld(abs_tol=1e-5, rel_tol=1e-5, eps=1e-7):
             n_tests=1,
             rng=np.random,
         )
+
+
+def test_flux_ld_complete_occultation():
+    # At b = 0, r = 1 the occultor exactly covers the star. The gradient
+    # must be finite (it used to be NaN for udeg >= 3).
+    with change_flags(compute_test_value="off"):
+        map = starry.Map(udeg=3)
+        ro = tt.dscalar()
+        u = tt.dvector()
+        xo = tt.as_tensor_variable(np.zeros(1))
+        yo = tt.as_tensor_variable(np.zeros(1))
+        zo = tt.as_tensor_variable(np.ones(1))
+        flux = map.ops.flux(xo, yo, zo, ro, u).sum()
+        grad = theano.function([ro, u], theano.grad(flux, [ro, u]))
+        dfdro, dfdu = grad(1.0, np.array([-1.0, 0.4, 0.2, 0.1]))
+        assert np.isfinite(dfdro)
+        assert np.all(np.isfinite(dfdu))
+
+
+def test_sT_complete_occultation():
+    # Internal tangency, b = r - 1: the star is completely occulted.
+    with change_flags(compute_test_value="off"):
+        map = starry.Map(ydeg=2)
+        b = tt.dvector()
+        r = tt.dscalar()
+        sT = map.ops.sT(b, r)
+        func = theano.function([b, r], [sT, theano.grad(sT.sum(), [b, r])[1]])
+        for bval, rval in [(0.0, 1.0), (0.5, 1.5), (1.0, 2.0)]:
+            val, dsdr = func(np.array([bval]), rval)
+            assert np.allclose(val, 0.0)
+            assert np.isfinite(dsdr)
 
 
 def test_rv(abs_tol=1e-5, rel_tol=1e-5, eps=1e-7):

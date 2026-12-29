@@ -500,7 +500,7 @@ inline void GreensLimbDark<T>::compute(const T &b_, const T &r_) {
   }
 
   // Special case: complete occultation
-  if (unlikely(b < r - 1)) {
+  if (unlikely(b <= r - 1)) {
     sT.setZero();
     if (GRADIENT) {
       dsTdb.setZero();
