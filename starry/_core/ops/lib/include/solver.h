@@ -914,7 +914,7 @@ public:
     }
 
     // Special case: complete occultation
-    if (unlikely(b < r - 1)) {
+    if (unlikely(b <= r - 1)) {
       sT.setZero();
       return;
     }

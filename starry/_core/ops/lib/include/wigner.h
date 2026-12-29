@@ -279,6 +279,8 @@ protected:
   std::vector<Matrix<Scalar>> DRDy;     /**< */
   std::vector<Matrix<Scalar>> DRDz;     /**< */
   std::vector<Matrix<Scalar>> DRDtheta; /**< */
+  std::vector<Matrix<Scalar>> RB; /**< The real Wigner matrix of the fixed
+                                     auxiliary rotation by pi/2 about x */
 
 public:
   // Tensor z rotation results
@@ -305,6 +307,7 @@ public:
     DRDy.resize(ydeg + 1);
     DRDz.resize(ydeg + 1);
     DRDtheta.resize(ydeg + 1);
+    RB.resize(ydeg + 1);
     for (int l = 0; l < ydeg + 1; ++l) {
       int sz = 2 * l + 1;
       D[l].resize(sz, sz);
@@ -315,10 +318,17 @@ public:
       DRDy[l].resize(sz, sz);
       DRDz[l].resize(sz, sz);
       DRDtheta[l].resize(sz, sz);
+      RB[l].resize(sz, sz);
     }
 
     // Misc
     tol = 10 * mach_eps<Scalar>();
+
+    // Wigner matrix of the auxiliary rotation B = R_x(pi / 2), whose
+    // Euler angles are alpha = -pi / 2, beta = pi / 2, gamma = pi / 2
+    if (ydeg > 0)
+      rotar(ydeg, Scalar(0.0), Scalar(-1.0), Scalar(0.0), Scalar(1.0),
+            Scalar(0.0), Scalar(1.0), tol, D, RB);
   }
 
   /**
@@ -359,22 +369,25 @@ public:
     ADType RA22 = costheta + z * z * (1 - costheta);
     ADType cosalpha, sinalpha, cosbeta, sinbeta, cosgamma, singamma;
 
-    if ((RA22.value() < Scalar(-1.0) + tol) &&
-        (RA22.value() > Scalar(-1.0) - tol)) {
-      cosbeta = RA22;               // = -1
-      sinbeta = Scalar(1.0) + RA22; // = 0
-      cosgamma = RA11;
-      singamma = RA01;
-      cosalpha = -RA22;              // = 1
-      sinalpha = Scalar(1.0) + RA22; // = 0
-    } else if ((RA22.value() < Scalar(1.0) + tol) &&
-               (RA22.value() > Scalar(1.0) - tol)) {
-      cosbeta = RA22;               // = 1
-      sinbeta = Scalar(1.0) - RA22; // = 0
-      cosgamma = RA11;
-      singamma = -RA01;
-      cosalpha = RA22;               // = 1
-      sinalpha = Scalar(1.0) - RA22; // = 0
+    // At the poles of the Euler angles (RA22 = +/- 1, i.e. beta = 0 or pi)
+    // only alpha +/- gamma is defined and the derivatives of the angles
+    // diverge, so we cannot autodiff through them (and close to the poles
+    // the expressions below lose precision). In that case we write
+    // R_A = R_C . B, where B = R_x(pi / 2) is a fixed rotation, and compute
+    // the Euler angles of R_C = R_A . B^T instead. Since RC22 = RA21 and
+    // RA21^2 <= 1 - RA22^2 < 0.01, R_C is always far from the poles.
+    // The Wigner matrix of B is applied below.
+    bool aux = (RA22.value() * RA22.value() > Scalar(0.99));
+    if (aux) {
+      ADType norm1, norm2;
+      cosbeta = RA21;
+      sinbeta = sqrt(Scalar(1.0) - cosbeta * cosbeta);
+      norm1 = sqrt(RA20 * RA20 + RA22 * RA22);
+      norm2 = sqrt(RA01 * RA01 + RA11 * RA11);
+      cosgamma = -RA20 / norm1;
+      singamma = -RA22 / norm1;
+      cosalpha = RA01 / norm2;
+      sinalpha = RA11 / norm2;
     } else {
       ADType norm1, norm2;
       cosbeta = RA22;
@@ -403,6 +416,13 @@ public:
           DRDz[l](i, j) = R_ad[l](i, j).derivatives()(2);
           DRDtheta[l](i, j) = R_ad[l](i, j).derivatives()(3);
         }
+      }
+      if (aux) {
+        R[l] = R[l] * RB[l];
+        DRDx[l] = DRDx[l] * RB[l];
+        DRDy[l] = DRDy[l] * RB[l];
+        DRDz[l] = DRDz[l] * RB[l];
+        DRDtheta[l] = DRDtheta[l] * RB[l];
       }
     }
   }
